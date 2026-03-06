@@ -1,0 +1,29 @@
+### Build output
+dist/
+build/
+
+### Dependencies
+node_modules/
+
+### Logs
+logs/
+*.log
+
+### Tests & coverage
+coverage/
+
+### Environment (sensitive)
+.env
+.env.*
+
+### IDE / OS junk
+.DS_Store
+.idea/
+.vscode/
+
+### Temp & runtime
+.temp/
+.tmp/
+pids/
+*.pid
+*.pid.lock
