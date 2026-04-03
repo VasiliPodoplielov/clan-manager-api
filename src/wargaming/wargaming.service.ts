@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { ConfigService } from '@nestjs/config';
 import { firstValueFrom } from 'rxjs';
+import { ClanMemberStats } from './wargaming.models';
 
 interface WgLoginParams {
   status: string;
@@ -18,6 +19,7 @@ export class WargamingService {
   private readonly authUrl: string;
   private readonly profileUrl: string;
   private readonly accountListUrl: string;
+  private baseWgEndpoint = 'https://api.worldoftanks.eu/wot';
 
   constructor(
     private readonly httpService: HttpService,
@@ -28,14 +30,13 @@ export class WargamingService {
     this.redirectUri = this.configService.getOrThrow<string>('WG_REDIRECT_URI');
     this.authUrl =
       this.configService.get<string>('WG_AUTH_URL') ??
-      'https://api.worldoftanks.eu/wot/auth/login/';
+      `${this.baseWgEndpoint}/auth/login/`;
     this.profileUrl =
       this.configService.get<string>('WG_PROFILE_URL') ??
-      'https://api.worldoftanks.eu/wot/account/info/';
-    // https://api.worldoftanks.eu/wot/account/info/?application_id=68a815876bf7956844b46f951a019347
+      `${this.baseWgEndpoint}/account/info/`;
     this.accountListUrl =
       this.configService.get<string>('WG_ACCOUNT_LIST_URL') ??
-      `https://api.worldoftanks.eu/wot/account/list/?${this.applicationId}`;
+      `${this.baseWgEndpoint}/account/list/?${this.applicationId}`;
   }
 
   buildLoginUrl(): string {
@@ -109,5 +110,50 @@ export class WargamingService {
       params.account_id,
     );
     return profile;
+  }
+
+  async getClanMembers(clanId: string): Promise<ClanMemberStats[]> {
+    const wgResponse$ = this.httpService.get(
+      `${this.baseWgEndpoint}/clans/info/?application_id=${this.applicationId}&clan_id=${clanId}&fields=members.account_id,members.account_name,members.role`,
+    );
+
+    const { data: wgData } = await firstValueFrom(wgResponse$);
+
+    if (wgData.status !== 'ok' || !wgData.data[clanId]) {
+      throw new Error('Something went wrong with Wargaming API');
+    }
+
+    const members = wgData.data[clanId].members;
+    const accountIds = members.map((m) => m.account_id).join(',');
+
+    const statsResponse$ = this.httpService.get(
+      `${this.baseWgEndpoint}/account/info/?application_id=${this.applicationId}&account_id=${accountIds}&fields=statistics.all.battles,statistics.all.wins`,
+    );
+
+    const ratingsResponse$ = this.httpService.get(
+      `${this.baseWgEndpoint}/account/wtr/?application_id=${this.applicationId}&account_id=${accountIds}&fields=rating`,
+    );
+
+    const { data: statsData } = await firstValueFrom(statsResponse$);
+    const { data: ratingsData } = await firstValueFrom(ratingsResponse$);
+
+    if (statsData.status !== 'ok' || ratingsData.status !== 'ok') {
+      throw new Error('Wargaming API Error while fetching stats');
+    }
+
+    return members.map((member) => {
+      const playerStats = statsData.data[member.account_id];
+      const battles = playerStats?.statistics?.all?.battles || 0;
+      const wins = playerStats?.statistics?.all?.wins || 0;
+
+      return {
+        accountId: member.account_id,
+        nickname: member.account_name,
+        role: member.role,
+        wgRating: ratingsData.data[member.account_id]?.rating || 0,
+        battles: battles,
+        winRate: battles > 0 ? Number(((wins / battles) * 100).toFixed(2)) : 0,
+      };
+    });
   }
 }
